@@ -5,6 +5,9 @@ import com.classchat.service.ChatMessageService;
 import com.classchat.service.FileStorageService;
 import com.classchat.service.IdentityService;
 import com.classchat.ws.ChatWebSocketHandler;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -12,6 +15,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.util.Map;
 
+@Tag(name = "群聊核心接口", description = "健康检查、匿名身份、历史消息、表情回应与图片上传")
 @RestController
 @RequestMapping("/api")
 public class ChatController {
@@ -33,6 +37,7 @@ public class ChatController {
         this.webSocketHandler = webSocketHandler;
     }
 
+    @Operation(summary = "服务健康检查与当前在线人数")
     @GetMapping("/health")
     public Map<String, Object> health() {
         return Map.of(
@@ -41,19 +46,27 @@ public class ChatController {
         );
     }
 
+    @Operation(summary = "生成或刷新随机匿名身份（换马甲）")
     @PostMapping("/identity/random")
-    public IdentityVO randomIdentity(@RequestParam(required = false) String token) {
+    public IdentityVO randomIdentity(
+            @Parameter(description = "已有匿名会话 token，不传则生成新 token")
+            @RequestParam(required = false) String token
+    ) {
         return identityService.createIdentity(token);
     }
 
+    @Operation(summary = "游标分页拉取历史消息（优先命中 Redis 缓存）")
     @GetMapping("/messages")
     public HistoryResponse history(
+            @Parameter(description = "游标消息 ID，不传则拉取最新消息")
             @RequestParam(required = false) Long beforeId,
+            @Parameter(description = "每页条数（1~50）")
             @RequestParam(defaultValue = "30") int limit
     ) {
         return chatMessageService.getHistory(beforeId, limit);
     }
 
+    @Operation(summary = "点赞或取消消息表情回应")
     @PostMapping("/messages/reaction")
     public ReactionUpdateVO toggleReaction(@RequestBody ToggleReactionRequest req) {
         ReactionUpdateVO update = chatMessageService.toggleReaction(req);
@@ -61,6 +74,7 @@ public class ChatController {
         return update;
     }
 
+    @Operation(summary = "上传聊天图片（JPG/PNG/GIF/WebP，单张 ≤ 5MB）")
     @PostMapping("/upload/image")
     public ResponseEntity<?> uploadImage(@RequestParam("file") MultipartFile file) {
         try {
