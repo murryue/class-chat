@@ -15,6 +15,10 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.util.Map;
 
+/**
+ * 班级匿名公共群聊 REST API 控制器。
+ * 提供服务健康检查、匿名身份生成/换马甲、历史消息分页、表情回应与图片上传接口。
+ */
 @Tag(name = "群聊核心接口", description = "健康检查、匿名身份、历史消息、表情回应与图片上传")
 @RestController
 @RequestMapping("/api")
@@ -37,6 +41,9 @@ public class ChatController {
         this.webSocketHandler = webSocketHandler;
     }
 
+    /**
+     * 健康检查接口，返回服务状态和当前 WebSocket 在线人数。
+     */
     @Operation(summary = "服务健康检查与当前在线人数")
     @GetMapping("/health")
     public Map<String, Object> health() {
@@ -46,6 +53,9 @@ public class ChatController {
         );
     }
 
+    /**
+     * 随机生成匿名身份；若传入已有 token，则保留原 token 仅刷新花名和头像（实现“换马甲”）。
+     */
     @Operation(summary = "生成或刷新随机匿名身份（换马甲）")
     @PostMapping("/identity/random")
     public IdentityVO randomIdentity(
@@ -55,6 +65,9 @@ public class ChatController {
         return identityService.createIdentity(token);
     }
 
+    /**
+     * 游标分页拉取历史消息：首页不传 beforeId 优先读 Redis 缓存，向上翻页传最早消息 ID 查 MySQL。
+     */
     @Operation(summary = "游标分页拉取历史消息（优先命中 Redis 缓存）")
     @GetMapping("/messages")
     public HistoryResponse history(
@@ -66,6 +79,9 @@ public class ChatController {
         return chatMessageService.getHistory(beforeId, limit);
     }
 
+    /**
+     * 通过 HTTP 方式切换某条消息的表情回应，并同步通过 WebSocket 广播给所有在线成员。
+     */
     @Operation(summary = "点赞或取消消息表情回应")
     @PostMapping("/messages/reaction")
     public ReactionUpdateVO toggleReaction(@RequestBody ToggleReactionRequest req) {
@@ -74,6 +90,9 @@ public class ChatController {
         return update;
     }
 
+    /**
+     * 上传聊天图片并落盘到本地静态目录，返回可直接访问的相对路径 /uploads/...。
+     */
     @Operation(summary = "上传聊天图片（JPG/PNG/GIF/WebP，单张 ≤ 5MB）")
     @PostMapping("/upload/image")
     public ResponseEntity<?> uploadImage(@RequestParam("file") MultipartFile file) {

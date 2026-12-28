@@ -17,21 +17,30 @@ import { MessageItem } from './components/MessageItem';
 import type { ChatMessage, Identity, OnlineStatus, ReactionSummary } from './types';
 import { EMOJI_PICKER_LIST, formatDividerTime, shouldShowDivider } from './utils';
 
+/** 本地持久化匿名身份使用的 localStorage 键名 */
 const STORAGE_KEY = 'class_chat_identity_v1';
 
+/**
+ * 班级匿名公共群聊主页面组件。
+ * 负责管理匿名身份、WebSocket 实时连接与断线重连、历史消息分页、图片上传与交互状态。
+ */
 export default function App() {
+  // 当前匿名身份与换马甲加载状态
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [switchingIdentity, setSwitchingIdentity] = useState(false);
 
+  // 消息列表与分页加载状态
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
 
+  // 在线人数、成员浮层与 WebSocket 连接状态
   const [onlineStatus, setOnlineStatus] = useState<OnlineStatus>({ count: 1, users: [] });
   const [showOnlineList, setShowOnlineList] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
 
+  // 输入框草稿、引用目标、表情面板、图片上传与弹窗预览状态
   const [draft, setDraft] = useState('');
   const [replyTarget, setReplyTarget] = useState<ChatMessage | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -41,6 +50,7 @@ export default function App() {
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  // DOM 与连接实例引用
   const wsRef = useRef<WebSocket | null>(null);
   const identityRef = useRef<Identity | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -50,6 +60,7 @@ export default function App() {
 
   identityRef.current = identity;
 
+  /** 顶部轻量提示消息（3 秒后自动消失） */
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
@@ -57,6 +68,7 @@ export default function App() {
     }, 3000);
   }, []);
 
+  /** 滚动消息列表至最底部并清空未读角标 */
   const scrollToBottom = useCallback((smooth = true) => {
     const el = listRef.current;
     if (!el) return;
@@ -67,7 +79,7 @@ export default function App() {
     setUnreadCount(0);
   }, []);
 
-  // 1. Initialize anonymous identity from localStorage or backend
+  // 1. 初始化匿名身份：优先从 localStorage 读取，不存在则请求后端随机分配
   useEffect(() => {
     let cancelled = false;
     async function init() {
@@ -93,7 +105,7 @@ export default function App() {
     };
   }, [showToast]);
 
-  // 2. Load initial message history
+  // 2. 首次进入群聊拉取最新 30 条历史消息
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -116,7 +128,7 @@ export default function App() {
     };
   }, [scrollToBottom, showToast]);
 
-  // 3. WebSocket connection with heartbeat & automatic reconnect
+  // 3. 建立 WebSocket 长连接：每 25 秒发送心跳，断线后按指数退避自动重连
   useEffect(() => {
     let disposed = false;
     let reconnectTimer: number | null = null;
@@ -134,6 +146,7 @@ export default function App() {
         if (identityRef.current) {
           ws.send(JSON.stringify({ type: 'IDENTIFY', payload: identityRef.current }));
         }
+        // 定时发送 PING 保活，防止 Nginx 或内网穿透空闲超时断连
         pingTimer = window.setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'PING' }));
@@ -151,6 +164,7 @@ export default function App() {
               return [...prev, incoming];
             });
             const isMine = incoming.senderToken === identityRef.current?.token;
+            // 自己发的消息或当前处于底部时自动滚到底部，否则累计未读提示数
             if (isMine || isNearBottomRef.current) {
               requestAnimationFrame(() => scrollToBottom(true));
             } else {
@@ -170,7 +184,7 @@ export default function App() {
             showToast(data.payload.message);
           }
         } catch {
-          // ignore malformed frames
+          // 忽略无法解析的异常数据帧
         }
       };
 
@@ -201,14 +215,14 @@ export default function App() {
     };
   }, [scrollToBottom, showToast]);
 
-  // Re-identify whenever identity changes (initial load or switch alias)
+  // 当身份初始化完成或切换新马甲时，主动向服务端同步最新身份
   useEffect(() => {
     if (identity && wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'IDENTIFY', payload: identity }));
     }
   }, [identity]);
 
-  // Switch anonymous alias ("换马甲")
+  /** 一键换马甲：保留原 token，仅重新生成花名和头像并持久化 */
   const handleSwitchIdentity = async () => {
     if (switchingIdentity) return;
     setSwitchingIdentity(true);
@@ -224,7 +238,7 @@ export default function App() {
     }
   };
 
-  // Load older history messages while preserving scroll position
+  /** 向上翻页加载更早的历史消息，并保持当前阅读滚动位置不跳动 */
   const handleLoadMore = async () => {
     if (loadingMore || !hasMore || messages.length === 0) return;
     const oldestId = messages[0].id;
@@ -252,6 +266,7 @@ export default function App() {
     }
   };
 
+  /** 监听滚动位置：底部检测未读清零，顶部触发加载更早历史 */
   const handleScroll = () => {
     const el = listRef.current;
     if (!el) return;
@@ -265,7 +280,7 @@ export default function App() {
     }
   };
 
-  // Send text message
+  /** 发送纯文本消息（可携带引用回复 ID） */
   const handleSendText = () => {
     const text = draft.trim();
     if (!text || !identity) return;
@@ -297,7 +312,7 @@ export default function App() {
     }
   };
 
-  // Upload and send image message
+  /** 校验并上传图片，成功后通过 WebSocket 广播图片消息 */
   const handleImageFile = async (file: File) => {
     if (!identity) return;
     if (wsRef.current?.readyState !== WebSocket.OPEN) {
@@ -338,7 +353,7 @@ export default function App() {
     }
   };
 
-  // Toggle emoji reaction on a message
+  /** 通过 WebSocket 切换某条消息的表情回应 */
   const handleToggleReaction = (messageId: number, emoji: string) => {
     if (!identity || wsRef.current?.readyState !== WebSocket.OPEN) return;
     wsRef.current.send(
@@ -353,7 +368,7 @@ export default function App() {
     );
   };
 
-  // Jump to replied message
+  /** 点击引用摘要条时，平滑滚动并高亮定位到原消息 */
   const handleJumpToMessage = (messageId: number) => {
     const targetEl = document.getElementById(`msg-${messageId}`);
     if (targetEl) {
@@ -367,9 +382,9 @@ export default function App() {
 
   return (
     <div className="h-full w-full flex items-center justify-center sm:p-4 md:p-6 bg-gradient-to-br from-[#F4F7FB] via-[#F8FAFC] to-[#EEF4FF]">
-      {/* Main campus light card */}
+      {/* 极简校园浅色主卡片容器 */}
       <div className="relative flex flex-col w-full h-full sm:max-w-4xl sm:h-[92vh] bg-white sm:rounded-3xl sm:shadow-xl sm:shadow-slate-200/70 sm:border sm:border-slate-200/80 overflow-hidden">
-        {/* Top Header */}
+        {/* 顶部导航栏：群聊名称、在线人数徽章、当前身份与换马甲 */}
         <header className="shrink-0 flex items-center justify-between px-4 sm:px-6 py-3.5 bg-white/95 backdrop-blur border-b border-slate-100 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
@@ -393,7 +408,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Current user identity + Switch Alias */}
+          {/* 当前用户的匿名头像、花名与一键换马甲按钮 */}
           {identity && (
             <div className="flex items-center gap-2 shrink-0">
               <div className="hidden sm:flex items-center gap-2 bg-slate-50 border border-slate-200/70 rounded-full pl-1.5 pr-3 py-1">
@@ -416,7 +431,7 @@ export default function App() {
           )}
         </header>
 
-        {/* Online users popover */}
+        {/* 在线成员名单浮层 */}
         {showOnlineList && (
           <div className="absolute top-16 left-4 sm:left-6 z-30 w-64 max-h-72 overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200/90 p-3">
             <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
@@ -452,7 +467,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Reconnecting banner */}
+        {/* 断线重连状态提示条 */}
         {!wsConnected && (
           <div className="shrink-0 flex items-center justify-center gap-2 py-1.5 bg-amber-50 border-b border-amber-100 text-amber-700 text-xs">
             <WifiOff className="w-3.5 h-3.5" />
@@ -460,7 +475,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Message List */}
+        {/* 中部聊天消息流区域（支持拖拽图片直接上传） */}
         <main
           ref={listRef}
           onScroll={handleScroll}
@@ -472,7 +487,7 @@ export default function App() {
           }}
           className="relative flex-1 overflow-y-auto chat-scroll bg-[#F7F9FC] px-3 sm:px-5 py-4 space-y-1"
         >
-          {/* Load more button */}
+          {/* 加载更早消息按钮 */}
           {hasMore && (
             <div className="flex justify-center pb-3">
               <button
@@ -532,7 +547,7 @@ export default function App() {
           )}
         </main>
 
-        {/* Floating unread badge */}
+        {/* 未读新消息悬浮回底按钮 */}
         {unreadCount > 0 && (
           <button
             type="button"
@@ -544,9 +559,9 @@ export default function App() {
           </button>
         )}
 
-        {/* Composer Area */}
+        {/* 底部消息输入与工具栏 */}
         <footer className="shrink-0 bg-white border-t border-slate-100 px-3 sm:px-5 py-3">
-          {/* Reply preview bar */}
+          {/* 当前正在引用的消息预览条 */}
           {replyTarget && (
             <div className="mb-2 flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-1.5 text-xs">
               <div className="min-w-0 flex-1 border-l-2 border-blue-400 pl-2">
@@ -565,7 +580,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Emoji Picker Popover */}
+          {/* Emoji 表情面板与输入框组合 */}
           <div className="relative">
             {showEmojiPicker && (
               <div className="absolute bottom-full left-0 mb-2 z-30 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-2.5 grid grid-cols-8 gap-1">
@@ -586,7 +601,7 @@ export default function App() {
             )}
 
             <div className="flex items-end gap-2 bg-slate-50 border border-slate-200/90 focus-within:border-blue-400 focus-within:bg-white rounded-2xl px-2.5 py-2 transition-colors">
-              {/* Emoji button */}
+              {/* 表情选择按钮 */}
               <button
                 type="button"
                 onClick={() => setShowEmojiPicker((v) => !v)}
@@ -596,7 +611,7 @@ export default function App() {
                 <Smile className="w-5 h-5" />
               </button>
 
-              {/* Image upload button */}
+              {/* 图片上传按钮（隐藏原生 file input） */}
               <button
                 type="button"
                 disabled={uploading}
@@ -622,7 +637,7 @@ export default function App() {
                 }}
               />
 
-              {/* Textarea */}
+              {/* 自适应多行文本输入框（Enter 发送，Shift+Enter 换行，支持粘贴截图） */}
               <textarea
                 ref={textareaRef}
                 rows={1}
@@ -656,7 +671,7 @@ export default function App() {
                 className="flex-1 resize-none bg-transparent text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none py-1.5 max-h-[120px] leading-relaxed"
               />
 
-              {/* Send button */}
+              {/* 发送按钮 */}
               <button
                 type="button"
                 onClick={handleSendText}
@@ -670,7 +685,7 @@ export default function App() {
           </div>
         </footer>
 
-        {/* Toast notification */}
+        {/* 轻量悬浮提示 Toast */}
         {toast && (
           <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-slate-800/90 text-white text-xs shadow-lg">
             {toast}
@@ -678,7 +693,7 @@ export default function App() {
         )}
       </div>
 
-      {/* Image Lightbox Modal */}
+      {/* 图片全屏大图灯箱预览 */}
       {previewImageUrl && (
         <div
           onClick={() => setPreviewImageUrl(null)}

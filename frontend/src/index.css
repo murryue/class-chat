@@ -1,5 +1,6 @@
 @import "tailwindcss";
 
+/* 基础全局字体与高度设置 */
 @layer base {
   html,
   body,
@@ -9,7 +10,7 @@
   }
 }
 
-/* Subtle custom scrollbar */
+/* 聊天消息列表的轻量自定义滚动条 */
 .chat-scroll::-webkit-scrollbar {
   width: 6px;
 }
@@ -24,6 +25,7 @@
   background: rgba(148, 163, 184, 0.6);
 }
 
+/* 点击引用消息跳转到原消息时的高亮闪烁动画 */
 @keyframes msgHighlight {
   0% { background-color: rgba(59, 130, 246, 0.18); }
   100% { background-color: transparent; }

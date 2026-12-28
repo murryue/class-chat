@@ -1,11 +1,16 @@
 import { parseAvatar } from '../utils';
 
 interface AvatarBadgeProps {
+  /** 头像配置串（格式："表情|背景色|前景色"） */
   avatar: string;
+  /** 头像尺寸：sm / md / lg */
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }
 
+/**
+ * 柔和马卡龙色系的匿名圆形头像徽章组件。
+ */
 export function AvatarBadge({ avatar, size = 'md', className = '' }: AvatarBadgeProps) {
   const { emoji, bg, fg } = parseAvatar(avatar);
   const sizeClass =

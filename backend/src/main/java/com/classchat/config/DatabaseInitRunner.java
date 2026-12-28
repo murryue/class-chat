@@ -5,6 +5,10 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+/**
+ * 数据库表结构自检初始化器。
+ * 后端每次启动时以幂等方式（CREATE TABLE IF NOT EXISTS）确保核心业务表存在，避免首次部署漏建表。
+ */
 @Component
 public class DatabaseInitRunner implements ApplicationRunner {
 
@@ -16,6 +20,7 @@ public class DatabaseInitRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        // 初始化聊天消息主表
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS chat_message (
                     id              BIGINT       PRIMARY KEY AUTO_INCREMENT,
@@ -31,6 +36,7 @@ public class DatabaseInitRunner implements ApplicationRunner {
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 """);
 
+        // 初始化消息表情回应表（唯一索引保证同一用户对同一消息的同一表情仅记录一次）
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS chat_message_reaction (
                     id           BIGINT      PRIMARY KEY AUTO_INCREMENT,

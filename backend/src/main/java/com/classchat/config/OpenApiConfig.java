@@ -5,6 +5,10 @@ import io.swagger.v3.oas.models.info.Info;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/**
+ * SpringDoc OpenAPI 3.0 文档元数据配置。
+ * 启动后自动暴露 /v3/api-docs（供 Apifox 同步）与 /swagger-ui.html（在线预览）。
+ */
 @Configuration
 public class OpenApiConfig {
 

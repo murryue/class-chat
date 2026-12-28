@@ -6,14 +6,26 @@ import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDateTime;
 
+/**
+ * 消息表情回应实体类，对应数据库表 chat_message_reaction。
+ */
 @TableName("chat_message_reaction")
 public class ChatMessageReaction {
 
+    /** 主键自增 ID */
     @TableId(type = IdType.AUTO)
     private Long id;
+
+    /** 关联的消息 ID */
     private Long messageId;
+
+    /** 点赞用户的匿名会话标识 */
     private String userToken;
+
+    /** 回应的表情符号（如 👍、😂、❤️） */
     private String emoji;
+
+    /** 创建时间 */
     private LocalDateTime createdAt;
 
     public Long getId() { return id; }

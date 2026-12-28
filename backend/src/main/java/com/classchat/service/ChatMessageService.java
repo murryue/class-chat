@@ -18,11 +18,19 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/**
+ * 聊天消息与表情回应核心业务服务。
+ * 结合 MySQL 持久化存储与 Redis 最新消息缓存（List），支持游标分页、引用组装与表情点赞统计。
+ */
 @Service
 public class ChatMessageService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatMessageService.class);
+
+    /** Redis 中缓存最新消息列表的 Key（左侧为最新消息） */
     private static final String RECENT_MESSAGES_KEY = "chat:recent:messages";
+
+    /** 统一输出给前端的 ISO 时间格式 */
     private static final DateTimeFormatter ISO_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS");
 
     private final ChatMessageMapper messageMapper;
@@ -45,6 +53,9 @@ public class ChatMessageService {
         this.recentCacheSize = recentCacheSize;
     }
 
+    /**
+     * 校验并保存一条新消息到 MySQL，同时推入 Redis 最新消息缓存。
+     */
     public ChatMessageVO saveMessage(SendMessageRequest req) {
         String msgType = (req.msgType() == null || req.msgType().isBlank()) ? "TEXT" : req.msgType().toUpperCase();
         String content = req.content() == null ? "" : req.content().trim();
@@ -56,6 +67,7 @@ public class ChatMessageService {
         if ("IMAGE".equals(msgType) && imageUrl.isEmpty()) {
             throw new IllegalArgumentException("图片地址不能为空");
         }
+        // 单条文本最长截断至 2000 字符，防止超长刷屏
         if (content.length() > 2000) {
             content = content.substring(0, 2000);
         }
@@ -72,6 +84,7 @@ public class ChatMessageService {
 
         messageMapper.insert(entity);
 
+        // 若包含引用回复，查询原消息并组装摘要预览
         ReplyPreviewVO replyPreview = null;
         if (entity.getReplyToId() != null) {
             ChatMessage parent = messageMapper.selectById(entity.getReplyToId());
@@ -85,6 +98,10 @@ public class ChatMessageService {
         return vo;
     }
 
+    /**
+     * 游标分页查询历史消息（返回按时间从旧到新排列的结果及 hasMore 标记）。
+     * 首次进群（beforeId 为空）优先从 Redis 读取，未命中再查 MySQL 并回填缓存。
+     */
     public HistoryResponse getHistory(Long beforeId, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 50));
         List<ChatMessage> entities = null;
@@ -98,6 +115,7 @@ public class ChatMessageService {
             if (beforeId != null) {
                 qw.lt(ChatMessage::getId, beforeId);
             }
+            // 多查 1 条用于判断是否还有更早的历史消息
             qw.orderByDesc(ChatMessage::getId).last("LIMIT " + (safeLimit + 1));
             entities = messageMapper.selectList(qw);
             if (beforeId == null && !entities.isEmpty()) {
@@ -110,7 +128,7 @@ public class ChatMessageService {
             entities = new ArrayList<>(entities.subList(0, safeLimit));
         }
 
-        // Reverse to chronological ascending order (oldest -> newest)
+        // 反转为时间正序（旧消息在上，新消息在下）方便前端直接渲染
         List<ChatMessage> ordered = new ArrayList<>(entities);
         Collections.reverse(ordered);
 
@@ -118,6 +136,9 @@ public class ChatMessageService {
         return new HistoryResponse(vos, hasMore);
     }
 
+    /**
+     * 切换消息的表情回应：已点过则取消，未点过则新增，返回该消息最新表情汇总。
+     */
     public ReactionUpdateVO toggleReaction(ToggleReactionRequest req) {
         if (req.messageId() == null || req.userToken() == null || req.userToken().isBlank()
                 || req.emoji() == null || req.emoji().isBlank()) {
@@ -149,19 +170,25 @@ public class ChatMessageService {
         return new ReactionUpdateVO(req.messageId(), summaries);
     }
 
+    /**
+     * 查询单条消息下的全部表情回应并按表情分组汇总。
+     */
     public List<ReactionSummaryVO> getReactionsForMessage(Long messageId) {
         LambdaQueryWrapper<ChatMessageReaction> qw = new LambdaQueryWrapper<>();
         qw.eq(ChatMessageReaction::getMessageId, messageId).orderByAsc(ChatMessageReaction::getId);
         return summarizeReactions(reactionMapper.selectList(qw));
     }
 
+    /**
+     * 批量补全消息列表中的“引用原消息摘要”与“表情回应汇总”，避免 N+1 查询。
+     */
     private List<ChatMessageVO> enrichMessages(List<ChatMessage> messages) {
         if (messages.isEmpty()) {
             return List.of();
         }
         List<Long> ids = messages.stream().map(ChatMessage::getId).toList();
 
-        // Batch load reply previews
+        // 1. 批量加载被引用的原消息
         Set<Long> replyIds = messages.stream()
                 .map(ChatMessage::getReplyToId)
                 .filter(Objects::nonNull)
@@ -173,7 +200,7 @@ public class ChatMessageService {
             }
         }
 
-        // Batch load reactions
+        // 2. 批量加载这批消息对应的全部表情回应
         LambdaQueryWrapper<ChatMessageReaction> rqw = new LambdaQueryWrapper<>();
         rqw.in(ChatMessageReaction::getMessageId, ids).orderByAsc(ChatMessageReaction::getId);
         Map<Long, List<ChatMessageReaction>> reactionByMsg = reactionMapper.selectList(rqw)
@@ -189,6 +216,9 @@ public class ChatMessageService {
         return result;
     }
 
+    /**
+     * 将明细表记录按表情类型聚合成 ReactionSummaryVO 列表（保持首次出现顺序）。
+     */
     private List<ReactionSummaryVO> summarizeReactions(List<ChatMessageReaction> list) {
         if (list.isEmpty()) {
             return List.of();
@@ -229,16 +259,18 @@ public class ChatMessageService {
         return new ReplyPreviewVO(parent.getId(), parent.getSenderName(), parent.getMsgType(), snippet, parent.getImageUrl());
     }
 
+    /** 将新消息写入 Redis 列表头部并裁剪长度，异常时降级不影响主流程 */
     private void pushRecentCache(ChatMessage entity) {
         try {
             String json = objectMapper.writeValueAsString(entity);
             redisTemplate.opsForList().leftPush(RECENT_MESSAGES_KEY, json);
             redisTemplate.opsForList().trim(RECENT_MESSAGES_KEY, 0, recentCacheSize - 1L);
         } catch (Exception e) {
-            log.warn("Failed to push recent message to Redis cache: {}", e.getMessage());
+            log.warn("写入 Redis 最新消息缓存失败（已降级）: {}", e.getMessage());
         }
     }
 
+    /** 缓存未命中时使用 MySQL 查询结果预热 Redis 列表 */
     private void warmRecentCache(List<ChatMessage> descEntities) {
         try {
             redisTemplate.delete(RECENT_MESSAGES_KEY);
@@ -251,10 +283,11 @@ public class ChatMessageService {
                 redisTemplate.opsForList().trim(RECENT_MESSAGES_KEY, 0, recentCacheSize - 1L);
             }
         } catch (Exception e) {
-            log.warn("Failed to warm Redis cache: {}", e.getMessage());
+            log.warn("预热 Redis 最新消息缓存失败（已降级）: {}", e.getMessage());
         }
     }
 
+    /** 尝试从 Redis 读取最新 count 条消息，异常时返回 null 交由 MySQL 兜底 */
     private List<ChatMessage> readRecentFromCache(int count) {
         try {
             List<String> raw = redisTemplate.opsForList().range(RECENT_MESSAGES_KEY, 0, count - 1L);
@@ -267,7 +300,7 @@ public class ChatMessageService {
             }
             return result;
         } catch (Exception e) {
-            log.warn("Failed to read recent messages from Redis, falling back to MySQL: {}", e.getMessage());
+            log.warn("读取 Redis 缓存失败，自动降级查询 MySQL: {}", e.getMessage());
             return null;
         }
     }
